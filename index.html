@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Crowd Run - HARD MODE</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; font-family: 'Arial Black', sans-serif; }
+        canvas { display: block; touch-action: none; }
+        #score-container {
+            position: absolute; top: 50px; width: 100%; text-align: center;
+            pointer-events: none; z-index: 10;
+        }
+        #counter {
+            background: rgba(0, 150, 255, 0.8); color: white; padding: 10px 30px;
+            border-radius: 50px; font-size: 40px; border: 4px solid white;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+        }
+        #gameover {
+            display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); flex-direction: column; justify-content: center;
+            align-items: center; color: white; z-index: 100;
+        }
+        button {
+            padding: 20px 50px; font-size: 30px; background: #FFD700; border: none;
+            border-radius: 50px; color: #333; font-weight: bold; cursor: pointer;
+            box-shadow: 0 6px 0 #B8860B; margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div id="score-container"><span id="counter">1</span></div>
+    <div id="gameover">
+        <h1 id="res-text" style="font-size: 60px;">GAME OVER</h1>
+        <button onclick="location.reload()">RETRY</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        let scene, camera, renderer, playerGroup;
+        let gates = [], enemies = [], roadTiles = [];
+        let playerCount = 1;
+        let isPlaying = true;
+        let speed = 0.6;
+        let targetX = 0;
+        let boss = null;
+        let distanceTravelled = 0;
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 30, 120);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 18, 28);
+            camera.lookAt(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const light = new THREE.DirectionalLight(0xffffff, 1.5);
+            light.position.set(10, 30, 10);
+            scene.add(light);
+            scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+
+            playerGroup = new THREE.Group();
+            scene.add(playerGroup);
+            updateCrowd(1);
+
+            // 初期コース生成
+            for(let i = 0; i < 10; i++) createRoadTile(-i * 50);
+
+            // ステージ生成（激ムズ設定）
+            for(let i = 1; i < 60; i++) {
+                createGateSet(-i * 40);
+                if(i % 2 === 0) createEnemyCrowd(-i * 40 + 20, 15 + i);
+            }
+
+            // ラスボス
+            createBoss(-2500);
+
+            // 操作
+            window.addEventListener('touchmove', e => {
+                targetX = ((e.touches[0].clientX / window.innerWidth) - 0.5) * 14;
+                e.preventDefault();
+            }, {passive: false});
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        function createRoadTile(z) {
+            const geo = new THREE.PlaneGeometry(18, 51);
+            const mat = new THREE.MeshPhongMaterial({ color: 0xf0f0f0 });
+            const tile = new THREE.Mesh(geo, mat);
+            tile.rotation.x = -Math.PI/2;
+            tile.position.z = z;
+            scene.add(tile);
+            roadTiles.push(tile);
+        }
+
+        function createGateSet(z) {
+            const isBad = Math.random() > 0.7; // 30%の確率で両方ハズレ
+            const val = isBad ? -Math.floor(Math.random()*20) : Math.floor(Math.random()*15)+5;
+            const label = (val >= 0 ? "+" : "") + val;
+            
+            const geo = new THREE.BoxGeometry(8, 8, 0.5);
+            const mat = new THREE.MeshPhongMaterial({ color: val >= 0 ? 0x00ffcc : 0xff4444, transparent: true, opacity: 0.7 });
+            const gate = new THREE.Mesh(geo, mat);
+            const xPos = (Math.random() > 0.5 ? 1 : -1) * 4.5;
+            gate.position.set(xPos, 4, z);
+            gate.userData = { val: val, type: 'add' };
+            scene.add(gate);
+            gates.push(gate);
+        }
+
+        function createEnemyCrowd(z, count) {
+            const group = new THREE.Group();
+            group.position.set(0, 0, z);
+            for(let i = 0; i < count; i++) {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.5, 0.9), new THREE.MeshPhongMaterial({ color: 0xff0000 }));
+                m.position.set((Math.random()-0.5)*10, 0.75, (Math.random()-0.5)*5);
+                group.add(m);
+            }
+            scene.add(group);
+            enemies.push(group);
+        }
+
+        function createBoss(z) {
+            const group = new THREE.Group();
+            // 胴体
+            const body = new THREE.Mesh(new THREE.BoxGeometry(12, 12, 12), new THREE.MeshPhongMaterial({ color: 0x660000 }));
+            group.add(body);
+            // トゲトゲ
+            for(let i = 0; i < 20; i++) {
+                const spike = new THREE.Mesh(new THREE.ConeGeometry(1, 4, 4), new THREE.MeshPhongMaterial({ color: 0xff0000 }));
+                spike.position.set((Math.random()-0.5)*15, (Math.random()-0.5)*15, (Math.random()-0.5)*15);
+                spike.lookAt(0,0,0);
+                group.add(spike);
+            }
+            group.position.set(0, 6, z);
+            boss = group;
+            boss.userData = { hp: 1000 };
+            scene.add(boss);
+        }
+
+        function updateCrowd(n) {
+            playerCount = Math.max(0, Math.floor(n));
+            document.getElementById('counter').innerText = playerCount;
+            
+            while(playerGroup.children.length < playerCount && playerGroup.children.length < 300) {
+                const p = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), new THREE.MeshPhongMaterial({ color: 0x0077ff }));
+                playerGroup.add(p);
+            }
+            while(playerGroup.children.length > playerCount) {
+                playerGroup.remove(playerGroup.children[0]);
+            }
+
+            // 密集させるフォーメーション
+            const spacing = 0.7;
+            const perRow = Math.ceil(Math.sqrt(playerGroup.children.length));
+            playerGroup.children.forEach((p, i) => {
+                const x = (i % perRow) - perRow/2;
+                const z = Math.floor(i / perRow) - perRow/2;
+                p.position.set(x * spacing, 0.5, z * spacing);
+            });
+
+            if(playerCount <= 0 && isPlaying) endGame(false);
+        }
+
+        function endGame(win) {
+            isPlaying = false;
+            document.getElementById('gameover').style.display = 'flex';
+            document.getElementById('res-text').innerText = win ? "VICTORY!" : "FAILED!";
+            document.getElementById('res-text').style.color = win ? "#00ff00" : "#ff0000";
+        }
+
+        function animate() {
+            if(!isPlaying) return;
+            requestAnimationFrame(animate);
+
+            playerGroup.position.z -= speed;
+            playerGroup.position.x += (targetX - playerGroup.position.x) * 0.1;
+            
+            camera.position.z = playerGroup.position.z + 30;
+            camera.lookAt(playerGroup.position.x, 0, playerGroup.position.z - 10);
+
+            // 地面の無限ループ
+            roadTiles.forEach(t => {
+                if(t.position.z > camera.position.z) t.position.z -= 500;
+            });
+
+            // ゲート判定
+            gates.forEach((g, i) => {
+                if(Math.abs(playerGroup.position.z - g.position.z) < 1.5 && Math.abs(playerGroup.position.x - g.position.x) < 4) {
+                    updateCrowd(playerCount + g.userData.val);
+                    scene.remove(g);
+                    gates.splice(i, 1);
+                }
+            });
+
+            // 敵バトル
+            enemies.forEach((e, i) => {
+                if(Math.abs(playerGroup.position.z - e.position.z) < 3) {
+                    updateCrowd(playerCount - 0.5);
+                    if(e.children.length > 0) e.remove(e.children[0]);
+                }
+            });
+
+            // ボス戦
+            if(boss && Math.abs(playerGroup.position.z - boss.position.z) < 15) {
+                speed = 0.1;
+                boss.userData.hp -= playerCount * 0.2;
+                updateCrowd(playerCount - 0.3);
+                boss.rotation.y += 0.1;
+                if(boss.userData.hp <= 0) {
+                    scene.remove(boss);
+                    endGame(true);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
